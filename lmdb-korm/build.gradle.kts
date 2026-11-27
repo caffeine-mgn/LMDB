@@ -47,6 +47,20 @@ kotlin {
         val jvmTest by getting {
             dependencies { implementation(kotlin("test-junit")) }
         }
+
+        // Apple-таргеты: `actual` для ormTestTempDir/ormTestDeleteDir.
+        // Без этого compileTestKotlinMacosArm64 падает на «expect declaration
+        // has no actual declaration» — см. lmdb-kdatabase/build.gradle.kts.
+        val appleTest by creating {
+            dependsOn(commonTest.get())
+            kotlin.srcDir("src/appleTest/kotlin")
+        }
+        for (apple in listOf(
+            "macosX64Test", "macosArm64Test",
+            "iosArm64Test", "iosSimulatorArm64Test",
+        )) {
+            runCatching { named(apple).configure { dependsOn(appleTest) } }
+        }
     }
 }
 

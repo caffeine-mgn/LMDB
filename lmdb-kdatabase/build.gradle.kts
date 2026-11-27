@@ -57,6 +57,39 @@ kotlin {
         val jvmTest by getting {
             dependencies { implementation(kotlin("test-junit")) }
         }
+
+        /*
+         * Apple-таргеты: общие тесты ссылаются на `testTempDir`, и без
+         * `actual` для Apple модуль не компилируется на macOS —
+         * `compileTestKotlinMacosArm64` падал на «expect declaration has no
+         * actual declaration». На Linux не видно: там `actual` лежит в
+         * `linuxX64Test`, а source set'ы таргетов друг друга не видят.
+         *
+         * Создаём source set и подвешиваем к commonTest, иначе его файлы
+         * просто не попадут в компиляцию.
+         */
+        val appleTest by creating {
+            dependsOn(commonTest.get())
+            kotlin.srcDir("src/appleTest/kotlin")
+        }
+        /*
+         * Подвешиваем appleTest к тестовым source set'ам Apple-таргетов.
+         *
+         * `named(...).configure`, а не `matching { }`: у SourceSetContainer нет
+         * метода matching, и `matching { it.name == ... }` даёт
+         * «Unresolved reference 'it'» на этапе компиляции скрипта (проверено
+         * на маке). runCatching — потому что не у всех объявленных таргетов
+         * есть тестовый source set.
+         */
+        for (apple in listOf(
+            "macosX64Test", "macosArm64Test",
+            "iosArm64Test", "iosX64Test", "iosSimulatorArm64Test",
+            "tvosArm64Test", "tvosX64Test", "tvosSimulatorArm64Test",
+            "watchosArm32Test", "watchosArm64Test", "watchosX64Test",
+            "watchosSimulatorArm64Test",
+        )) {
+            runCatching { named(apple).configure { dependsOn(appleTest) } }
+        }
     }
 }
 
