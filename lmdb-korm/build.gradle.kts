@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.dokka)
+    alias(libs.plugins.vanniktech.maven.publish)
 }
 
 /*
@@ -16,9 +18,8 @@ group = "pw.binom.db"
 kotlin {
     /*
      * Таргеты взяты из `korm:0.1.0` без расширения: если объявить таргет,
-     * которого нет у зависимости (`iosX64` в korm отсутствует), KMP падает на
-     * резолвинге «Unresolved platforms: [iosX64]» ещё до компиляции.
-     * Расширять набор можно только вместе с публикацией korm под него.
+     * которого нет у зависимости (`iosX64`, `tvos*`, `watchos*` в korm
+     * отсутствуют), KMP падает на резолвинге «Unresolved platforms».
      */
     jvm()
     linuxX64()
@@ -49,9 +50,48 @@ kotlin {
     }
 }
 
+
 tasks.withType<Test>().configureEach {
     testLogging {
         showStandardStreams = true
         events("started", "passed", "failed")
+    }
+}
+
+mavenPublishing {
+    publishToMavenCentral(automaticRelease = true)
+    if (findProperty("skipSigning") != "true") signAllPublications()
+
+    coordinates(group.toString(), "lmdb-korm", version.toString())
+
+    pom {
+        name.set("lmdb-korm")
+        description.set("LMDB ORM over pw.binom.db:korm metadata")
+        url.set("https://github.com/caffeine-mgn/LMDB")
+        licenses {
+            license {
+                name.set("The Apache License, Version 2.0")
+                url.set("http://www.apache.org/licenses/LICENSE-2.0.txt")
+            }
+        }
+        developers {
+            developer {
+                id.set("subochev")
+                name.set("Anton Subochev")
+                email.set("caffeine.mgn@gmail.com")
+            }
+        }
+        scm {
+            connection.set("https://github.com/caffeine-mgn/LMDB.git")
+            url.set("https://github.com/caffeine-mgn/LMDB")
+        }
+    }
+}
+
+pluginManager.withPlugin("signing") {
+    if (findProperty("signingUseGpg") == "true") {
+        extensions.configure<org.gradle.plugins.signing.SigningExtension>("signing") {
+            useGpgCmd()
+        }
     }
 }

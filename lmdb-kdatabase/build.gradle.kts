@@ -1,5 +1,7 @@
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.dokka)
+    alias(libs.plugins.vanniktech.maven.publish)
 }
 
 /*
@@ -13,15 +15,31 @@ plugins {
 group = "pw.binom.db"
 
 kotlin {
+    /*
+     * Набор таргетов повторяет `:lmdb`: если адаптер объявлен под таргет,
+     * которого нет у клиента, KMP падает на резолвинге «Unresolved platforms»
+     * ещё до компиляции. Расширять — только вместе с клиентом.
+     */
     jvm()
     linuxX64()
     linuxArm64()
     macosX64()
     macosArm64()
-    iosX64()
     iosArm64()
+    iosX64()
     iosSimulatorArm64()
+    tvosArm64()
+    tvosX64()
+    tvosSimulatorArm64()
+    watchosArm64()
+    watchosArm32()
+    watchosX64()
+    watchosSimulatorArm64()
     mingwX64()
+    androidNativeArm32()
+    androidNativeArm64()
+    androidNativeX86()
+    androidNativeX64()
 
     sourceSets {
         commonMain.dependencies {
@@ -34,7 +52,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+            implementation(libs.kotlinx.coroutines.test)
         }
         val jvmTest by getting {
             dependencies { implementation(kotlin("test-junit")) }
@@ -42,9 +60,48 @@ kotlin {
     }
 }
 
+
 tasks.withType<Test>().configureEach {
     testLogging {
         showStandardStreams = true
         events("started", "passed", "failed")
+    }
+}
+
+mavenPublishing {
+    publishToMavenCentral(automaticRelease = true)
+    if (findProperty("skipSigning") != "true") signAllPublications()
+
+    coordinates(group.toString(), "lmdb-kdatabase", version.toString())
+
+    pom {
+        name.set("lmdb-kdatabase")
+        description.set("LMDB row storage and indexes for pw.binom.db:kdatabase")
+        url.set("https://github.com/caffeine-mgn/LMDB")
+        licenses {
+            license {
+                name.set("The Apache License, Version 2.0")
+                url.set("http://www.apache.org/licenses/LICENSE-2.0.txt")
+            }
+        }
+        developers {
+            developer {
+                id.set("subochev")
+                name.set("Anton Subochev")
+                email.set("caffeine.mgn@gmail.com")
+            }
+        }
+        scm {
+            connection.set("https://github.com/caffeine-mgn/LMDB.git")
+            url.set("https://github.com/caffeine-mgn/LMDB")
+        }
+    }
+}
+
+pluginManager.withPlugin("signing") {
+    if (findProperty("signingUseGpg") == "true") {
+        extensions.configure<org.gradle.plugins.signing.SigningExtension>("signing") {
+            useGpgCmd()
+        }
     }
 }

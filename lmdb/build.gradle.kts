@@ -170,14 +170,24 @@ val isMacHost = currentHost == KonanTarget.MACOS_X64 ||
     currentHost == KonanTarget.MACOS_ARM64
 
 val jvmHostTargets = buildList {
-    if (!isMacHost) {
-        add(KonanTarget.LINUX_X64)
-        add(KonanTarget.LINUX_ARM64)
-        add(KonanTarget.MINGW_X64)
-    } else {
-        add(currentHost)
-    }
-    // Android-ABI собираются с любого хоста, у которого есть NDK в KONAN_DATA_DIR.
+    /*
+     * Полный набор целей на ЛЮБОМ хосте — включая мак.
+     *
+     * Почему не «на маке только макось»: jar несёт нативные библиотеки внутри,
+     * и jar, собранный на маке с одной macos_arm64, сломан для потребителя на
+     * Linux/Windows — он получит «нет нативной библиотеки в jar». А
+     * публикуется ОДНА версия, и её скачивают все.
+     *
+     * Кросс-компиляция идёт LLVM из дистрибутива Kotlin/Native (не Apple
+     * clang), сискруты kn-clang скачивает сам. Apple-артефакты при этом
+     * собираются только на маке — иного пути к Xcode SDK нет.
+     */
+    add(KonanTarget.LINUX_X64)
+    add(KonanTarget.LINUX_ARM64)
+    add(KonanTarget.MINGW_X64)
+    add(KonanTarget.MACOS_X64)
+    add(KonanTarget.MACOS_ARM64)
+    // Android-ABI: NDK-сискрут распаковывает kn-clang, от хоста не зависит.
     addAll(androidAbiByTarget.keys)
 }
 
@@ -320,7 +330,6 @@ kotlin {
     watchosX64()
     watchosArm32()
     watchosArm64()
-    watchosDeviceArm64()
     watchosSimulatorArm64()
 
     // ---- Android Native (Kotlin/Native klib для bionic)
@@ -468,7 +477,6 @@ kotlin {
         getByName("watchosX64Test").dependsOn(posixTest)
         getByName("watchosArm32Test").dependsOn(posixTest)
         getByName("watchosArm64Test").dependsOn(posixTest)
-        getByName("watchosDeviceArm64Test").dependsOn(posixTest)
         getByName("watchosSimulatorArm64Test").dependsOn(posixTest)
         getByName("androidNativeArm32Test").dependsOn(posixTest)
         getByName("androidNativeArm64Test").dependsOn(posixTest)
@@ -597,12 +605,28 @@ mavenPublishing {
      * GPG-ключа — иначе сборка требует приватный ключ даже для проверки POM.
      */
     publishToMavenCentral(automaticRelease = true)
+
+    /*
+     * Два режима подписи, как в ksqlite:
+     *
+     *  * CI (тег): `-PsigningUseGpg=true` — ключ уже импортирован в системный
+     *    keyring джобой «Import GPG key», Gradle зовёт бинарь `gpg` через
+     *    `useGpgCmd()`, имя ключа и парольная фраза приходят свойствами.
+     *  * локально: `-PskipSigning=true` — publishToMavenLocal без ключа, иначе
+     *    сборка требует приватный ключ даже для проверки POM.
+     */
     if (findProperty("skipSigning") != "true") signAllPublications()
 
-    coordinates(group.toString(), "klmdb", version.toString())
+    /*
+     * artifactId = `lmdb`, а не `klmdb`: модуль Gradle называется `:lmdb`, и
+     * ровно так его объявляют зависимые модули и README. Расхождение имени
+     * проекта и координаты даёт артефакт, который никто не сможет подключить:
+     * опубликовалось бы `pw.binom.db:klmdb`, а ждут `pw.binom.db:lmdb`.
+     */
+    coordinates(group.toString(), "lmdb", version.toString())
 
     pom {
-        name.set("klmdb")
+        name.set("lmdb")
         description.set("LMDB for Kotlin Multiplatform")
         url.set("https://github.com/caffeine-mgn/LMDB")
         licenses {
@@ -622,5 +646,21 @@ mavenPublishing {
             connection.set("https://github.com/caffeine-mgn/LMDB.git")
             url.set("https://github.com/caffeine-mgn/LMDB")
         }
+    }
+}
+
+/*
+ * Переключение подписи на системный gpg.
+ *
+ * vanniktech берёт ключ из signing-расширения, а не сам. В CI ключ импортирован
+ * в keyring, поэтому useGpgCmd() заставляет Gradle звать бинарь gpg вместо
+ * чтения ключа из свойств — так же, как в ksqlite, kdns и kn-clang.
+ */
+pluginManager.withPlugin("signing") {
+    if (findProperty("signingUseGpg") == "true") {
+        extensions.configure<org.gradle.plugins.signing.SigningExtension>("signing") {
+            useGpgCmd()
+        }
+        logger.lifecycle("[signing] системный gpg (ключ из keyring)")
     }
 }
