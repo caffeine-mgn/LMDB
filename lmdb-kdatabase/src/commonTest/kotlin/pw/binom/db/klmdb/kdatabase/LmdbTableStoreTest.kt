@@ -3,7 +3,6 @@ package pw.binom.db.klmdb.kdatabase
 import kotlinx.coroutines.test.runTest
 import pw.binom.db.DatabaseEngine
 import pw.binom.db.LockStrategy
-import pw.binom.db.klmdb.LmdbConfig
 import pw.binom.db.klmdb.LmdbEnv
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -33,7 +32,7 @@ class LmdbTableStoreTest {
     @BeforeTest
     fun setUp() {
         dir = testTempDir("klmdb-store")
-        env = LmdbEnv.open(LmdbConfig(path = dir, mapSize = 8L * 1024 * 1024))
+        env = LmdbEnv.open(path = dir, mapSize = 8L * 1024 * 1024)
         registry = DbRegistry(env)
         store = LmdbTableStore(env, registry, "users")
     }

@@ -79,10 +79,10 @@ You do **not** ship or configure anything. The JVM jar carries
 ## Quick start
 
 ```kotlin
-import pw.binom.db.klmdb.LmdbConfig
 import pw.binom.db.klmdb.LmdbEnv
 
-LmdbEnv.open(LmdbConfig(path = "/var/lib/myapp/db")).use { env ->
+// All parameters are passed directly; the defaults cover the common case.
+LmdbEnv.open(path = "/var/lib/myapp/db", mapSize = 4L * 1024 * 1024 * 1024).use { env ->
     val users = env.database("users")
 
     env.write { txn ->
@@ -98,8 +98,20 @@ LmdbEnv.open(LmdbConfig(path = "/var/lib/myapp/db")).use { env ->
 
 ### Environment
 
-`LmdbEnv.open(LmdbConfig)` — creates the directory (with parents) and opens the
-environment. `mapSize` is a **ceiling**, not a current size: LMDB reserves
+`LmdbEnv.open(path, mapSize, maxDbs, maxReaders, pageSize, mode, readOnly,
+noSubdir, writeMap, noSync, noTls)` — creates the directory (with parents) and
+opens the environment. Every parameter except `path` has a default, so named
+arguments are the norm:
+
+```kotlin
+// Read-only mount, everything else default.
+LmdbEnv.open(path = "/data/db", readOnly = true)
+
+// One file instead of a directory, no fsync.
+LmdbEnv.open(path = "/tmp/cache.db", noSubdir = true, noSync = true)
+```
+
+`mapSize` is a **ceiling**, not a current size: LMDB reserves
 address space, so exhausting it gives `MDB_MAP_FULL`, not "disk full".
 
 `read { txn -> }` and `write { txn -> }` wrap a transaction with guaranteed

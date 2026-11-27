@@ -2,7 +2,6 @@ package pw.binom.db.klmdb.korm
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import pw.binom.db.klmdb.LmdbConfig
 import pw.binom.db.klmdb.LmdbEnv
 import pw.binom.db.orm.ColumnName
 import pw.binom.db.orm.Id
@@ -78,7 +77,7 @@ class LmdbOrmTest {
     @BeforeTest
     fun setUp() {
         dir = ormTestTempDir("klmdb-orm")
-        env = LmdbEnv.open(LmdbConfig(path = dir, mapSize = 16L * 1024 * 1024))
+        env = LmdbEnv.open(path = dir, mapSize = 16L * 1024 * 1024)
         orm = LmdbOrm.of(env)
         orm.createSchema(User.serializer(), Event.serializer(), IndexedRow.serializer())
     }

@@ -30,7 +30,7 @@ class LmdbBasicTest {
     @BeforeTest
     fun setUp() {
         dir = tempDir("klmdb-basic")
-        env = LmdbEnv.open(LmdbConfig(path = dir, mapSize = 8L * 1024 * 1024))
+        env = LmdbEnv.open(path = dir, mapSize = 8L * 1024 * 1024)
     }
 
     @AfterTest
@@ -194,7 +194,7 @@ class LmdbBasicTest {
         env.write { txn -> txn.put(db, key, "сохранено".encodeToByteArray()) }
 
         env.close()
-        env = LmdbEnv.open(LmdbConfig(path = dir, mapSize = 8L * 1024 * 1024))
+        env = LmdbEnv.open(path = dir, mapSize = 8L * 1024 * 1024)
 
         val db2 = env.database("users")
         val read = env.read { txn -> txn.get(db2, key) }

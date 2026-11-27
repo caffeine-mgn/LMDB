@@ -79,10 +79,10 @@ implementation("pw.binom.db:lmdb-korm:0.1.0")
 ## Быстрый старт
 
 ```kotlin
-import pw.binom.db.klmdb.LmdbConfig
 import pw.binom.db.klmdb.LmdbEnv
 
-LmdbEnv.open(LmdbConfig(path = "/var/lib/myapp/db")).use { env ->
+// Все параметры передаются напрямую; дефолты покрывают обычный случай.
+LmdbEnv.open(path = "/var/lib/myapp/db", mapSize = 4L * 1024 * 1024 * 1024).use { env ->
     val users = env.database("users")
 
     env.write { txn ->
@@ -98,8 +98,20 @@ LmdbEnv.open(LmdbConfig(path = "/var/lib/myapp/db")).use { env ->
 
 ### Окружение
 
-`LmdbEnv.open(LmdbConfig)` создаёт каталог (вместе с родителями) и открывает
-окружение. `mapSize` — это **потолок**, а не текущий размер: LMDB резервирует
+`LmdbEnv.open(path, mapSize, maxDbs, maxReaders, pageSize, mode, readOnly,
+noSubdir, writeMap, noSync, noTls)` создаёт каталог (вместе с родителями) и
+открывает окружение. У всех параметров кроме `path` есть дефолт, поэтому
+именованные аргументы — обычная практика:
+
+```kotlin
+// Только чтение, остальное по умолчанию.
+LmdbEnv.open(path = "/data/db", readOnly = true)
+
+// Один файл вместо каталога, без fsync.
+LmdbEnv.open(path = "/tmp/cache.db", noSubdir = true, noSync = true)
+```
+
+`mapSize` — это **потолок**, а не текущий размер: LMDB резервирует
 адресное пространство, и исчерпание даёт `MDB_MAP_FULL`, а не «диск кончился».
 
 `read { txn -> }` и `write { txn -> }` оборачивают транзакцию с гарантированным

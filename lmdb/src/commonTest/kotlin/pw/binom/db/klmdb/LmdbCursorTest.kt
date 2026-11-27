@@ -29,7 +29,7 @@ class LmdbCursorTest {
     @BeforeTest
     fun setUp() {
         dir = tempDir("klmdb-cursor")
-        env = LmdbEnv.open(LmdbConfig(path = dir, mapSize = 8L * 1024 * 1024))
+        env = LmdbEnv.open(path = dir, mapSize = 8L * 1024 * 1024)
         db = env.database("items")
 
         env.write { txn ->
