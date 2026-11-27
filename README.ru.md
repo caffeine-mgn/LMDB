@@ -150,7 +150,7 @@ val sameCity = orm.findByIndex(User.serializer(), "city_idx", "Магнитог�
 | `linuxArm64` | cinterop | только сборка |
 | `macosX64` / `macosArm64` | cinterop | ✅ arm64 |
 | `iosArm64` / `iosX64` / `iosSimulatorArm64` | cinterop | только сборка |
-| `tvos*` / `watchos*` (вкл. `watchosArm32`) | cinterop | только сборка |
+| `tvos*` / `watchos*` (кроме `watchosDeviceArm64`) | cinterop | только сборка |
 | `mingwX64` | JNI `.dll` в jar | только сборка |
 | `androidNativeArm32/Arm64/X86/X64` | cinterop | только сборка |
 
@@ -160,6 +160,13 @@ val sameCity = orm.findByIndex(User.serializer(), "city_idx", "Магнитог�
 
 32-битные таргеты собираются с `-DMDB_VL32`: без него `pgno_t` — это `size_t`,
 и карта упирается в 2 ГБ адресного пространства.
+
+### Почему нет `watchosDeviceArm64`
+
+`arm64_32` (Apple Watch) не объявлен — так же, как в `ksqlite`: kn-clang не
+может скачать watchOS-сискрут для `arm64_32`, и сборка падает на `sys/types.h
+not found`, хотя Xcode SDK этот заголовок содержит. Объявлять цель, которую
+нельзя собрать, значит ломать `assemble` всем.
 
 ## Переход с 0.9
 

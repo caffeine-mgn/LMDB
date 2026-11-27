@@ -150,7 +150,7 @@ and a clear error is raised rather than silently dropping fields).
 | `linuxArm64` | cinterop | build only |
 | `macosX64` / `macosArm64` | cinterop | ✅ arm64 |
 | `iosArm64` / `iosX64` / `iosSimulatorArm64` | cinterop | build only |
-| `tvos*` / `watchos*` (incl. `watchosArm32`) | cinterop | build only |
+| `tvos*` / `watchos*` (без `watchosDeviceArm64`) | cinterop | build only |
 | `mingwX64` | JNI `.dll` in jar | build only |
 | `androidNativeArm32/Arm64/X86/X64` | cinterop | build only |
 
@@ -160,6 +160,13 @@ missing artifact.
 
 32-bit targets compile with `-DMDB_VL32`: without it `pgno_t` is `size_t` and
 the map is capped by the 2 GB address space.
+
+### Why `watchosDeviceArm64` is absent
+
+`arm64_32` (Apple Watch) is not declared, same as in `ksqlite`: kn-clang cannot
+fetch the watchOS sysroot for `arm64_32`, and the build dies on `sys/types.h
+not found` even though the Xcode SDK ships that header. Declaring a target that
+cannot be built would break `assemble` for everyone.
 
 ## Upgrading from 0.9
 
