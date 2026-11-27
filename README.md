@@ -42,6 +42,33 @@ Current version is `0.1.0`; the list lives in the registry:
 curl -s "https://repo1.maven.org/maven2/pw/binom/db/lmdb/maven-metadata.xml" | tail -12
 ```
 
+### What gets pulled in, and what does not
+
+`pw.binom.db:lmdb` depends on **nothing** — no coroutines, no serialization. A
+project that only needs the key-value store gets exactly that.
+
+The optional layers add their own dependencies, and the adapters pull the
+upstream libraries transitively:
+
+| Your dependency | Brings with it |
+|---|---|
+| `pw.binom.db:lmdb-kdatabase` | `pw.binom.db:kdatabase` (pool and contracts) |
+| `pw.binom.db:lmdb-korm` | `pw.binom.db:korm` → `pw.binom.db:kdatabase` |
+
+All three live in Maven Central under the same group, so `mavenCentral()` alone
+is enough. Release order upstream is `kdatabase` → `korm` → `klmdb`; if you pin
+a version of `lmdb-korm` whose `korm` is not yet in Central, resolution fails.
+
+If you use the adapters, nothing else is required — `LmdbTableStore` and
+`LmdbOrm` are used directly, without a driver underneath:
+
+```kotlin
+implementation("pw.binom.db:lmdb-korm:0.1.0")
+```
+
+That single line is enough for the full stack: LMDB core, row storage with
+indexes, and the ORM.
+
 ### Native libraries travel inside the artifacts
 
 You do **not** ship or configure anything. The JVM jar carries
