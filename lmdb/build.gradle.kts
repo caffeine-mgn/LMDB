@@ -38,6 +38,15 @@ version = (findProperty("version") as String?)
 
 val KOTLIN_VERSION = "2.4.21"
 
+/**
+ * Расширение kn-clang: единственный правильный источник путей к тулчейнам.
+ *
+ * Через него берётся NDK для Android-целей (`konanNdkDir`). Плагин знает про
+ * хост, поэтому на Linux и на macOS путь будет верным без ветвлений у нас.
+ */
+val knClang: pw.binom.kotlin.clang.KnClangExtension =
+    extensions.getByType(pw.binom.kotlin.clang.KnClangExtension::class.java)
+
 // ------------------------------------------------------------------ C-исходники
 
 /** Версия LMDB, вшитая в third_party. Проверяется задачей verifyLmdbVersion. */
@@ -112,26 +121,26 @@ val androidAbiByTarget = linkedMapOf(
 )
 
 /**
- * Каталог NDK-тулчейна, распакованный kn-clang в KONAN_DATA_DIR.
+ * Проверка, что NDK для Android-таргета реально доступен.
  *
- * Нужен, чтобы не запускать JNI-сборку под Android на хосте без NDK: задача
- * просто пропускается (`onlyIf`), а не валит весь build. Путь тот же, что
- * использует плагин при `checkSysrootInstalled`.
+ * Спрашиваем у самого плагина (`KnClangExtension.toolchain`), а не ищем по
+ * `~/.konan/dependencies` вручную. Это принципиально: имя каталога зависит от
+ * ХОСТА (`target-toolchain-2-linux-android_ndk` на Linux, `-osx-` на macOS), и
+ * самодельный поиск по linux-образцу на маке давал «тулчейна нет» — задачи
+ * сборки `.so` пропускались, AAR собирался без единой ABI.
+ *
+ * Проверяем `sysRoot`, а НЕ `toolchain`: у Android-целей `toolchain == null`
+ * (это не отдельный NDK-каталог, сискрут плагин отдаёт отдельным полем).
+ * Проверено живым прогоном на маке:
+ *   toolchain=null
+ *   sysRoot=~/.konan/dependencies/target-sysroot-1-android_ndk/android-21/arch-arm64
+ *
+ * Возвращает true, если плагин смог разрешить сискрут и тот существует.
  */
-fun konanNdkDir(target: KonanTarget): File {
-    val konanDataDir = System.getenv("KONAN_DATA_DIR")?.let { File(it) }
-        ?: File(System.getProperty("user.home"), ".konan")
-    val triple = when (target) {
-        KonanTarget.ANDROID_ARM32 -> "arm-linux-androideabi"
-        KonanTarget.ANDROID_ARM64 -> "aarch64-linux-android"
-        KonanTarget.ANDROID_X86 -> "i686-linux-android"
-        KonanTarget.ANDROID_X64 -> "x86_64-linux-android"
-        else -> error("konanNdkDir: не Android-таргет $target")
-    }
-    return konanDataDir
-        .resolve("dependencies/target-toolchain-2-linux-android_ndk")
-        .resolve(triple)
-}
+fun isNdkAvailable(target: KonanTarget): Boolean = runCatching {
+    val sysRoot = knClang.toolchain(target).sysRoot
+    sysRoot.exists()
+}.getOrDefault(false)
 
 /*
  * Статические архивы по таргетам. Заполняется внутри `kotlin { }` (там есть
@@ -283,7 +292,9 @@ val jvmBuildTasks = jvmHostTargets.associateWith { target ->
         if (target != currentHost) {
             task.onlyIf("${target.name}: тулчейн доступен") {
                 if (isAndroid) {
-                    konanNdkDir(target).exists()
+                    // У Android-целей toolchain == null, признак готовности —
+                    // существующий sysRoot, разрешённый самим плагином.
+                    isNdkAvailable(target)
                 } else {
                     // Кросс-сборка под чужой десктоп требует JDK-заголовков.
                     jdkInclude.isNotEmpty()
