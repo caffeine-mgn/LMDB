@@ -1,0 +1,4 @@
+headers = lmdb_shim.h
+headerFilter = lmdb_shim.h
+package = pw.binom.db.klmdb.internal
+compilerOpts = -Ithird_party/lmdb -D_GNU_SOURCE
