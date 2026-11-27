@@ -218,6 +218,37 @@ Apple artifacts are built on macOS: Apple clang cannot cross-compile to
 Linux/Windows from Darwin without SDK hacking, and Apple klibs are not
 reproducible from a Linux host.
 
+### Releasing
+
+One GitHub Actions job on `macos-latest` builds every target and publishes to
+Maven Central in a single Sonatype deploy. A tag `N.N.N` triggers it; the tag
+becomes the published version.
+
+**Release order is not optional.** The adapters depend on upstream artifacts, so
+releasing out of order fails on resolution:
+
+```bash
+# 1. contracts and pool (no dependencies)
+cd kdatabase && git tag 0.1.0 && git push --tags
+
+# 2. ORM (depends on kdatabase)
+cd korm && git tag 0.1.0 && git push --tags
+
+# 3. this repository (adapters depend on both)
+cd LMDB && git tag 0.1.0 && git push --tags
+```
+
+The `LMDB` workflow probes Maven Central before building and fails with the
+order spelled out if steps 1–2 have not landed. Maven Central is immutable: a
+published version cannot be replaced, only superseded. Test with
+`./gradlew publishToMavenLocal -Pversion=X.Y.Z -PskipSigning=true` before
+tagging.
+
+Required repository secrets: `GPG_PRIVATE_KEY`, `GPG_PASSWORD`, `GPG_KEY_ID`,
+`CENTRAL_USERNAME`, `CENTRAL_PASSWORD`. Signing switches to the system `gpg`
+via `-PsigningUseGpg=true`, so the key must be imported into the runner keyring
+— the workflow does that in its first steps.
+
 ## Verification
 
 Constants in `LmdbConstants.kt` are **generated** from `third_party/lmdb/lmdb.h`

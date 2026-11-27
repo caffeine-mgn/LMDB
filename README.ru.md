@@ -214,9 +214,39 @@ not found`, хотя Xcode SDK этот заголовок содержит. О�
 (`local.properties` → `sdk.dir`) для AAR. Дистрибутив Kotlin/Native ставится
 автоматически.
 
-Apple-артефакты собираются на macOS: Apple clang не умеет кросс-компилировать в
-Linux/Windows с Darwin без SDK-хакерства, а Apple-klib не воспроизводится с
+Apple-артефакты собираются на macOS: Apple clang не умеет кросс-компилировать
+в Linux/Windows с Darwin без правки SDK, а Apple-klib невоспроизводимы с
 Linux-хоста.
+
+### Релиз
+
+Одна джоба GitHub Actions на `macos-latest` собирает все таргеты и публикует в
+Maven Central одним Sonatype-деплойментом. Триггер — тег `N.N.N`; тег же
+становится версией публикации.
+
+**Порядок релизов не опционален.** Адаптеры зависят от upstream-артефактов,
+поэтому релиз не по порядку падает на резолве:
+
+```bash
+# 1. контракты и пул (ни от чего не зависит)
+cd kdatabase && git tag 0.1.0 && git push --tags
+
+# 2. ORM (зависит от kdatabase)
+cd korm && git tag 0.1.0 && git push --tags
+
+# 3. этот репозиторий (адаптеры зависят от обоих)
+cd LMDB && git tag 0.1.0 && git push --tags
+```
+
+Workflow `LMDB` перед сборкой проверяет Maven Central и падает с прописанным
+порядком, если шаги 1–2 не выполнены. Maven Central неизменяем: опубликованную
+версию нельзя заменить, только выпустить следующую. Перед тегом прогоняйте
+`./gradlew publishToMavenLocal -Pversion=X.Y.Z -PskipSigning=true`.
+
+Нужные секреты репозитория: `GPG_PRIVATE_KEY`, `GPG_PASSWORD`, `GPG_KEY_ID`,
+`CENTRAL_USERNAME`, `CENTRAL_PASSWORD`. Подпись переключается на системный
+`gpg` через `-PsigningUseGpg=true`, поэтому ключ должен быть импортирован в
+keyring раннера — workflow делает это первыми шагами.
 
 ## Проверка корректности
 
