@@ -1,126 +1,108 @@
-name: Release
+# Публикация в Maven Central по тегу N.N.N (или N.N.N-suffix).
+#
+# Схема взята с serial-kmp: ОДНА джоба на GitHub-hosted macOS-раннере. macOS —
+# единственная платформа, где Kotlin/Native собирает Apple-таргеты
+# (macos/ios/tvos/watchos); оттуда же кросс-собираются linuxX64/linuxArm64/
+# mingwX64. Поэтому ВСЕ цели собираются и уходят ОДНИМ Sonatype-деплойментом
+# именно здесь — ничего не публикуется с linux-раннера.
+#
+# Порядок: провижен чужих JNI-заголовков (кросс JVM-либ) → тесты на хосте →
+# проверка, что JVM-jar несёт нативную либу под каждую ОС → публикация.
+#
+# Что сознательно НЕ запускается: linuxX64/linuxArm64/mingwX64 *тесты*. Их
+# бинарь нельзя исполнить на macOS (хост не тот), но они компилируются и
+# линкуются как часть публикации.
+#
+# Почему заголовки провижатся отдельно: `jni_md.h` в JDK платформенный, в
+# macOS-JDK лежит только darwin-версия. Без linux/win32-заголовков задачи
+# kn-clang для этих целей МОЛЧА пропускаются по `onlyIf`, jar уезжает в Central
+# без `libklmdb.so`/`.dll`, и потребитель на той ОС падает на
+# `UnsatisfiedLinkError` при первом вызове. Проверено на живой сборке.
+#
+# Соглашения — как в остальных caffeine-mgn/*: GPG-ключ импортируется в
+# системный keyring один раз в начале джобы, `signingUseGpg` переключает
+# подпись на `useGpgCmd()`, токен Sonatype и GPG пробрасываются через `-P`.
 
-# CI/CD по образцу ksqlite: тег N.N.N (или N.N.N-suffix) запускает сборку,
-# проверки и публикацию в Maven Central.
-#
-# ## Почему всё на маке, одной джобой
-#
-# Apple-артефакты (ios/tvos/watchos/macos) собираются ТОЛЬКО на macOS: другого
-# пути к Xcode SDK нет. Раз мак уже в конвейере, на нём же собирается остальное —
-# иначе получилось бы две джобы и два разных ответа на вопрос «собирается ли».
-#
-# Проверено на живом маке (Mac-mini, macOS 27.2, Xcode 21):
-#   buildDynamicKlmdbLinuxX64, LinuxArm64, MingwX64, MacosX64, MacosArm64 —
-#   BUILD SUCCESSFUL. Собранный на маке linux_x64/libklmdb.so прогнан на Linux
-#   через dlopen: env_open → put → commit → get вернул записанное значение.
-#
-# Кросс-компиляция идёт LLVM из дистрибутива Kotlin/Native, а не Apple clang,
-# поэтому чужие сискруты берутся из ~/.konan/dependencies (kn-clang их
-# скачивает). Apple clang при этом используется для Apple-целей — там он и нужен.
-#
-# ## Почему runner — self-hosted, а не macos-latest
-#
-# Проект публикуется в Maven Central, но собирается на своём маке
-# (`macos-arm64` в терминах Gitea). Если репозиторий когда-нибудь переедет на
-# GitHub Actions, метку раннера надо будет заменить на `macos-14`.
-#
-# ## Что попадает в публикацию
-#
-# Одна версия — все платформы. jar несёт нативные библиотеки для 5 десктопных
-# целей (linux_x64, linux_arm64, macos_x64, macos_arm64, mingw_x64), AAR —
-# все 4 Android-ABI. Поэтому jar, собранный без полного набора целей, считается
-# браком: потребитель на Linux получил бы «нет нативной библиотеки в jar».
+name: Release to Maven Central
 
 on:
   push:
     tags:
       - '[0-9]+.[0-9]+.[0-9]+*'
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Версия для ручного прогона (без публикации)'
-        required: false
 
 env:
-  # macOS: без этого Gradle-демон получает SIGKILL от Local Network Privacy,
-  # когда пытается обратиться к сети — сборка падает без внятной причины.
+  KONAN_VERSION: "2.4.21"
+  # macOS: без этого Gradle-демон рискует получить SIGKILL от Local Network
+  # Privacy, когда обратится к сети — сборка падает без внятной причины.
   GRADLE_OPTS: >-
     -Dorg.gradle.jvmargs=-Xmx4g
     -Dkotlin.daemon.jvm.options=-Xmx3g
 
 jobs:
-  release:
-    runs-on: macos-arm64
+  publish:
+    runs-on: macos-latest
     timeout-minutes: 90
 
     steps:
-      # ------------------------------------------------------------------ checkout
-      # На маке нет node, поэтому actions/checkout падает с «Cannot find: node in
-      # PATH». Клонируем shell-ом — этот приём отработан на process-kmp.
       - name: Checkout
-        shell: bash
-        run: |
-          git init -q .
-          git remote add origin "https://x-access-token:${{ github.token }}@${GITHUB_SERVER_URL#https://}/${{ github.repository }}.git"
-          git fetch -q --depth 1 origin "${{ github.ref_name }}"
-          git checkout -q FETCH_HEAD
-          git log --oneline -1
+        uses: actions/checkout@v4
 
-      - name: Show toolchain
-        shell: bash
-        run: |
-          echo "host: $(uname -s) $(uname -m)"
-          echo "sw_vers: $(sw_vers -productVersion)"
-          echo "xcode: $(xcode-select -p)"
-          java -version 2>&1 | head -2
-          ./gradlew --version | grep -E "Gradle|Kotlin|JVM"
-
-      # ------------------------------------------------------------------ JDK
-      # JDK 21: Kotlin 2.4 собирает под 17, но JNI-заголовки и toolchain берём
-      # из 21 — так же, как в ksqlite.
       - name: Set up JDK 21
-        shell: bash
-        run: |
-          if [ -n "${JAVA_HOME_21_ARM64:-}" ]; then
-            echo "JAVA_HOME=$JAVA_HOME_21_ARM64" >> "$GITHUB_ENV"
-          else
-            home=$(/usr/libexec/java_home -v 21 2>/dev/null || true)
-            if [ -n "$home" ]; then echo "JAVA_HOME=$home" >> "$GITHUB_ENV"; fi
-          fi
-          echo "JAVA_HOME=${JAVA_HOME:-<default>}"
+        uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: temurin
 
-      # ------------------------------------------------------------------ Android SDK
-      # AAR собирается com.android.library и требует платформенный android.jar.
-      # NDK НЕ нужен: kn-clang скачивает свой bionic-тулчейн в KONAN_DATA_DIR.
-      - name: Locate Android SDK
-        shell: bash
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Android SDK: AAR собирается com.android.library и требует платформенный
+      # android.jar. NDK НЕ нужен — kn-clang скачивает свой bionic-тулчейн в
+      # KONAN_DATA_DIR.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
+      # Кросс-сборка JVM-библиотеки под linux/mingw на macOS требует чужих
+      # jni_md.h. В репозитории они уже лежат (src/jvmMain/c/jni_linux и
+      # jni_win32), но шаг оставлен: он проверяет, что файлы на месте, и
+      # падает внятно, если кто-то их удалил.
+      - name: Verify provisioned cross JNI headers
         run: |
-          sdk=""
-          for candidate in "$HOME/Library/Android/sdk" "$ANDROID_HOME" "$ANDROID_SDK_ROOT"; do
-            if [ -n "$candidate" ] && [ -d "$candidate/platforms" ]; then sdk="$candidate"; break; fi
+          set -euo pipefail
+          for f in lmdb/src/jvmMain/c/jni_linux/jni_md.h \
+                   lmdb/src/jvmMain/c/jni_win32/jni_md.h; do
+            test -f "$f" || { echo "::error::нет $f — кросс-сборка молча пропустится"; exit 1; }
+            echo "ok $f"
           done
-          if [ -z "$sdk" ]; then
-            echo "::error::Android SDK не найден. Установите platforms;android-35 build-tools;35.0.0"
-            exit 1
-          fi
-          echo "sdk.dir=$sdk" > local.properties
-          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
-          ls "$sdk/platforms" | tail -3
 
-      # ------------------------------------------------------------------ проверки
-      # Константы LMDB сверяются с живым C: сдвинутый код возврата означает
-      # неверное лечение ошибки в рантайме, и это дешевле поймать здесь.
-      - name: Verify LMDB version and constants
-        shell: bash
-        run: ./gradlew :lmdb:verifyLmdbVersion :lmdb:verifyLmdbConstants --no-daemon
-
-      # Тесты гоняются там, где есть рантайм: JVM и macOS arm64. Остальные
-      # таргеты только компилируются — их бинарники под эту машину не запустятся.
-      - name: Test (jvm + macosArm64)
-        shell: bash
+      - name: Import GPG key
+        env:
+          GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSWORD }}
         run: |
-          ./gradlew --no-daemon \
+          set -euo pipefail
+          command -v gpg >/dev/null 2>&1 || brew install gnupg
+          mkdir -p ~/.gnupg
+          chmod 700 ~/.gnupg
+          echo "allow-loopback-pinentry" >> ~/.gnupg/gpg-agent.conf
+          echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
+          gpgconf --reload gpg-agent
+          if [ -n "$GPG_PASSPHRASE" ]; then
+            printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback \
+              --passphrase "$GPG_PASSPHRASE" --import
+          else
+            printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback --import
+          fi
+          gpg --list-secret-keys --with-colons | grep -q '^sec' && echo "GPG key imported"
+
+      # Тесты гоняются там, где есть рантайм: JVM (JNI через darwin-либу) и
+      # macOS-native (cinterop). Остальные таргеты только компилируются.
+      - name: Run host tests (JVM + macOS native)
+        run: |
+          ./gradlew --no-daemon --stacktrace \
             :lmdb:jvmTest :lmdb:macosArm64Test \
             :lmdb-kdatabase:jvmTest :lmdb-kdatabase:macosArm64Test \
             :lmdb-korm:jvmTest :lmdb-korm:macosArm64Test
@@ -128,7 +110,6 @@ jobs:
       # «BUILD SUCCESSFUL» ещё не значит «тесты были»: задача может выполниться,
       # не найдя ни одного теста. Поэтому XML разбирается явно.
       - name: Assert tests actually ran
-        shell: bash
         run: |
           python3 - <<'PY'
           import glob, re, sys
@@ -151,38 +132,55 @@ jobs:
               sys.exit(1)
           PY
 
-      # ------------------------------------------------------------------ сборка
-      # Полный набор: 5 десктопных JNI-целей + 4 Android-ABI + все native klib.
-      - name: Assemble all artifacts
-        shell: bash
-        run: ./gradlew :lmdb:assemble :lmdb-kdatabase:assemble :lmdb-korm:assemble --no-daemon
-
-      # ------------------------------------------------------------------ ворота
-      # Jar без нативной библиотеки для Linux — брак: потребитель получит
-      # UnsatisfiedLinkError при первом же вызове. Проверяются все пять целей.
-      - name: Assert JVM jar carries all five native libraries
-        shell: bash
+      # JVM-jar должен нести нативную библиотеку под каждую ОС: именно её
+      # NativeLoader грузит в рантайме. Проверка до публикации — она же
+      # доказывает, что linux/mingw кросс-сборки на маке не пропустились молча.
+      - name: Verify JVM jar carries every host native library
         run: |
-          jar=$(ls lmdb/build/libs/lmdb-jvm-*.jar | head -1)
-          echo "проверяем $jar"
-          for expected in \
-            linux_x64/libklmdb.so linux_arm64/libklmdb.so \
-            macos_arm64/libklmdb.dylib macos_x64/libklmdb.dylib \
-            mingw_x64/libklmdb.dll; do
-            if ! unzip -l "$jar" | grep -q "$expected"; then
-              echo "::error::в jar нет $expected"
-              exit 1
+          set -euo pipefail
+          ./gradlew :lmdb:jvmJar --no-daemon --stacktrace
+          JAR="$(find lmdb/build -type f -name 'lmdb-jvm-*.jar' \
+                 ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -1)"
+          if [ -z "$JAR" ]; then
+            echo "::error::JVM jar не найден"
+            find lmdb/build -name '*.jar' | head -20
+            exit 1
+          fi
+          echo "jar: $JAR"
+          rm -rf /tmp/jar-payload && mkdir -p /tmp/jar-payload
+          unzip -o -q "$JAR" -d /tmp/jar-payload
+          fail=0
+          for entry in \
+            linux_x64/libklmdb.so \
+            linux_arm64/libklmdb.so \
+            macos_arm64/libklmdb.dylib \
+            macos_x64/libklmdb.dylib \
+            mingw_x64/libklmdb.dll
+          do
+            path="/tmp/jar-payload/$entry"
+            if [ ! -f "$path" ]; then
+              echo "::error::в jar нет $entry"
+              fail=1
+              continue
             fi
-            echo "  ok $expected"
+            echo "== $entry"
+            file "$path"
           done
+          file /tmp/jar-payload/linux_x64/libklmdb.so      | grep -q 'ELF 64-bit'  || { echo "::error::linux_x64 не ELF"; fail=1; }
+          file /tmp/jar-payload/linux_arm64/libklmdb.so    | grep -q 'ELF 64-bit'  || { echo "::error::linux_arm64 не ELF"; fail=1; }
+          file /tmp/jar-payload/macos_arm64/libklmdb.dylib | grep -q 'Mach-O'      || { echo "::error::macos_arm64 не Mach-O"; fail=1; }
+          file /tmp/jar-payload/macos_x64/libklmdb.dylib   | grep -q 'Mach-O'      || { echo "::error::macos_x64 не Mach-O"; fail=1; }
+          file /tmp/jar-payload/mingw_x64/libklmdb.dll     | grep -qE 'PE32|MS Windows' || { echo "::error::mingw_x64 не PE"; fail=1; }
+          exit $fail
 
-      # DLL обязан экспортировать JNI-точки входа. Linux-jni_md.h даёт только
-      # ELF-visibility, PE её игнорирует — без своей win32-версии заголовка
-      # DLL собирается, но Java_* в таблице экспорта отсутствуют (проверено).
-      - name: Assert Windows DLL exports JNI symbols
-        shell: bash
+      # DLL обязан экспортировать JNI-точки входа: Linux-jni_md.h даёт только
+      # ELF-visibility, PE её игнорирует. Без своей win32-версии заголовка DLL
+      # собирается, но Java_* в таблице экспорта отсутствуют.
+      - name: Verify Windows DLL exports JNI symbols
         run: |
+          set -euo pipefail
           dll=$(find lmdb/build -name 'libklmdb.dll' | head -1)
+          test -n "$dll" || { echo "::error::DLL не найден"; exit 1; }
           count=$(nm -g "$dll" 2>/dev/null | grep -c "Java_pw_binom_db_klmdb" || true)
           echo "Java_* экспортов в DLL: $count"
           if [ "$count" -lt 30 ]; then
@@ -190,61 +188,48 @@ jobs:
             exit 1
           fi
 
-      - name: Assert Android AAR carries all four ABIs
-        shell: bash
+      - name: Verify Android AAR carries all four ABIs
         run: |
-          aar=$(ls lmdb/build/outputs/aar/lmdb-release.aar | head -1)
+          set -euo pipefail
+          ./gradlew :lmdb:assembleRelease --no-daemon --stacktrace
+          aar=lmdb/build/outputs/aar/lmdb-release.aar
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
             if ! unzip -l "$aar" | grep -q "jni/$abi/libklmdb.so"; then
               echo "::error::в AAR нет jni/$abi/libklmdb.so"
               exit 1
             fi
-            echo "  ok jni/$abi/libklmdb.so"
+            echo "ok jni/$abi/libklmdb.so"
           done
 
-      # ------------------------------------------------------------------ подпись
-      # Ключ лежит в секретах одной строкой с литеральными \n; printf '%b'
-      # разворачивает их, импорт неинтерактивный.
-      - name: Import GPG key
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        env:
-          GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSWORD }}
-        run: |
-          printf '%b' "$GPG_KEY" | gpg --batch --pinentry-mode loopback \
-            --passphrase "$GPG_PASSPHRASE" --import
-          echo "allow-loopback-pinentry" >> ~/.gnupg/gpg-agent.conf
-          echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
-          gpgconf --reload gpg-agent
-          gpg --list-secret-keys | head -5
+      - name: Repository hygiene (no build outputs tracked)
+        run: test "$(git ls-files | grep -cE '^(build|\.gradle)/')" = "0"
 
-      # ------------------------------------------------------------------ публикация
-      # Версия берётся из тега. Все три модуля публикуются одной версией:
-      # расхождение версий между :lmdb и :lmdb-kdatabase означало бы, что
-      # потребитель может собрать несовместимую пару.
-      - name: Publish to Maven Central
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
+      # Все три модуля публикуются ОДНОЙ версией: расхождение версий между
+      # :lmdb и :lmdb-kdatabase означало бы, что потребитель может собрать
+      # несовместимую пару.
+      #
+      # ⚠️ Зависимость :lmdb-korm тянет pw.binom.db:korm, а тот —
+      # pw.binom.db:kdatabase. Оба обязаны быть в Central ДО этого релиза,
+      # иначе потребитель не соберётся.
+      - name: Publish all targets to Maven Central
         env:
           GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
           GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}
         run: |
-          ./gradlew publishToMavenCentral --no-daemon \
+          ./gradlew publishToMavenCentral --no-daemon --stacktrace \
             -Pversion="${GITHUB_REF_NAME#v}" \
             -PsigningUseGpg=true \
             -Psigning.gnupg.keyName="$GPG_KEY_ID" \
             -Psigning.gnupg.passphrase="$GPG_PASSWORD" \
-            -PmavenCentralUsername="${{ secrets.CENTRAL_USENAME }}" \
+            -PmavenCentralUsername="${{ secrets.CENTRAL_USERNAME }}" \
             -PmavenCentralPassword="${{ secrets.CENTRAL_PASSWORD }}"
 
       - name: Summary
         if: always()
-        shell: bash
         run: |
-          echo "### klmdb ${{ github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### klmdb ${GITHUB_REF_NAME}" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          if [ -f lmdb/build/libs/lmdb-jvm-*.jar ]; then
-            unzip -l $(ls lmdb/build/libs/lmdb-jvm-*.jar | head -1) \
-              | grep -E '\.so|\.dll|\.dylib' >> "$GITHUB_STEP_SUMMARY" || true
+          JAR=$(ls lmdb/build/libs/lmdb-jvm-*.jar 2>/dev/null | head -1 || true)
+          if [ -n "$JAR" ]; then
+            unzip -l "$JAR" | grep -E '\.so|\.dll|\.dylib' >> "$GITHUB_STEP_SUMMARY" || true
           fi

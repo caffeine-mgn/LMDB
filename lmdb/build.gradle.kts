@@ -238,15 +238,28 @@ val jvmBuildTasks = jvmHostTargets.associateWith { target ->
             if (jdkInclude.isNotEmpty()) include(File(jdkInclude))
             /*
              * `jni_md.h` — платформенный файл JDK, и порядок include решает.
-             * Для mingw-цели подкладываем свою win32-версию ПЕРВОЙ:
-             * Linux-JDK определяет JNIEXPORT через ELF-visibility, PE её
-             * игнорирует, и DLL остаётся без экспортов `Java_*` — проверено
-             * objdump'ом (38 символов `klmdb_*`, ноль `Java_*`), а потребитель
-             * на Windows получал бы UnsatisfiedLinkError.
+             *
+             * Две ловушки, обе проверены живой сборкой:
+             *
+             * 1. mingw-цель: Linux-JDK определяет JNIEXPORT через
+             *    ELF-visibility, PE её игнорирует — DLL собирается, но
+             *    экспортирует ноль `Java_*` (objdump: 38 `klmdb_*`, 0 `Java_*`).
+             * 2. Linux-цель на маке: в macOS-JDK лежит только darwin-версия,
+             *    и задача kn-clang молча пропускается по `onlyIf` — jar уезжает
+             *    в Central без `libklmdb.so`.
+             *
+             * Поэтому подкладываем свою версию заголовка ПЕРВОЙ для своей
+             * платформы. Файлы — копии из OpenJDK 21 (см. комментарии в них),
+             * зафиксированы в репозитории: сборка не зависит от доступности
+             * raw.githubusercontent.com.
              */
-            val winJniMd = project.file("src/jvmMain/c/jni_win32")
-            if (target.family == Family.MINGW && winJniMd.exists()) {
-                include(winJniMd)
+            val provisionedJni = when (target.family) {
+                Family.MINGW -> project.file("src/jvmMain/c/jni_win32")
+                Family.LINUX -> project.file("src/jvmMain/c/jni_linux")
+                else -> null
+            }
+            if (provisionedJni != null && provisionedJni.exists()) {
+                include(provisionedJni)
             }
             if (jdkIncludePlatform.isNotEmpty()) include(File(jdkIncludePlatform))
         }
