@@ -79,29 +79,35 @@ jobs:
           done
 
       # Зависимости-адаптеры (:lmdb-kdatabase → kdatabase, :lmdb-korm → korm)
-      # резолвятся из Maven Central. Если их там ещё нет — публикация упадёт на
-      # компиляции с невнятным «Could not find pw.binom.db:korm:0.1.0».
-      # Проверяем заранее и говорим прямо, какой репозиторий тегать первым.
-      - name: Assert upstream dependencies are published
+      # резолвятся из Maven Central. Central неизменяем и АСИНХРОНЕН: после
+      # успешного деплоя артефакт висит в состоянии PUBLISHING ~15-30 минут, и
+      # только потом появляется на repo1.maven.org. Проверено на практике:
+      # korm упал на резолве kdatabase, запустившись сразу после её релиза.
+      #
+      # Поэтому не «проверяем и падаем», а ждём появления POM с ретраями.
+      - name: Wait for upstream artifacts in Maven Central
         run: |
           set -euo pipefail
+          wait_for() {
+            local coord="$1" url="https://repo1.maven.org/maven2/$1"
+            echo "ожидаю $coord"
+            for attempt in $(seq 1 60); do
+              code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' "$url" || echo 000)
+              if [ "$code" = "200" ]; then
+                echo "  ok (попытка $attempt)"
+                return 0
+              fi
+              echo "  попытка $attempt: HTTP $code, пауза 30 с"
+              sleep 30
+            done
+            echo "::error::$coord не появилась в Central за 30 минут"
+            return 1
+          }
           fail=0
-          for coord in \
-            "pw/binom/db/kdatabase/0.1.0/kdatabase-0.1.0.pom" \
-            "pw/binom/db/korm/0.1.0/korm-0.1.0.pom"
-          do
-            url="https://repo1.maven.org/maven2/$coord"
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$url" || echo 000)
-            if [ "$code" != "200" ]; then
-              echo "::error::$coord отсутствует в Maven Central (HTTP $code)"
-              fail=1
-            else
-              echo "ok $coord"
-            fi
-          done
+          wait_for "pw/binom/db/kdatabase/0.1.0/kdatabase-0.1.0.pom" || fail=1
+          wait_for "pw/binom/db/korm/0.1.0/korm-0.1.0.pom" || fail=1
           if [ "$fail" -ne 0 ]; then
-            echo "::error::Порядок релизов нарушен: сначала kdatabase, потом korm, потом LMDB"
-            echo "Адаптеры объявляют api(pw.binom.db:kdatabase:0.1.0) и api(pw.binom.db:korm:0.1.0)"
+            echo "::error::Порядок релизов: сначала kdatabase, потом korm, потом LMDB"
             exit 1
           fi
 
